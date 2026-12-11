@@ -1,4 +1,4 @@
-window.APP_VERSION="v202612110019";
+window.APP_VERSION="v202612110028";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
