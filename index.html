@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1d3557">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="東京安比">
+<meta name="robots" content="noindex,nofollow">
+<title>東京＋安比高原 2026</title>
+<meta name="claude:search" content="旅行行程與記帳的手機網頁 app。上方切換每天的行程時間表，下方分頁可以記帳、看分類統計和兩人分帳結算，也有日幣換算計算機。深藍色頂欄、白色卡片的簡潔版面，類似旅遊行程表和分帳 app。">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>:root{--navy:#1d3557;--ink:#1b2430;--sub:#667085;--line:#e4e7ec;--bg:#f4f6f9;--card:#fff;--accent:#e76f51;--ok:#2a9d8f;--warn:#e9a23b;--blue:#457b9d;--safe-b:env(safe-area-inset-bottom);--safe-t:env(safe-area-inset-top)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+#top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:calc(var(--safe-t) + 10px) 16px 10px}
+.top-title{font-weight:700;font-size:17px}
+.top-sub{font-size:12px;opacity:.8;min-height:18px}
+main{padding:12px 12px calc(84px + var(--safe-b))}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:rgba(255,255,255,.96);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-top:1px solid var(--line);padding-bottom:var(--safe-b)}
+#tabs button{flex:1;border:0;background:none;padding:7px 0 6px;display:flex;flex-direction:column;align-items:center;font-size:11px;color:var(--sub)}
+#tabs button .ti{font-size:20px;line-height:24px;filter:grayscale(1);opacity:.6}
+#tabs button.on{color:var(--navy);font-weight:600}
+#tabs button.on .ti{filter:none;opacity:1}
+.card{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:10px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.card h3{margin:0 0 6px;font-size:15px}
+.muted{color:var(--sub);font-size:13px}
+.days{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 10px;margin:0 -12px 2px;padding-left:12px;padding-right:12px;scrollbar-width:none}
+.days::-webkit-scrollbar{display:none}
+.daychip{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:12px;padding:6px 10px;text-align:center;min-width:52px}
+.daychip b{display:block;font-size:15px}
+.daychip span{font-size:11px;color:var(--sub)}
+.daychip.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.daychip.on span{color:#cfd8e3}
+.daychip.today{box-shadow:0 0 0 2px var(--accent) inset}
+.day-head{font-weight:700;font-size:16px;margin:4px 2px 8px}
+.tl{position:relative;padding-left:6px}
+.item{display:flex;gap:10px;background:#fff;border-radius:14px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 2px rgba(16,24,40,.06)}
+.item.next{box-shadow:0 0 0 2px var(--accent)}
+.item.past{opacity:.55}
+.item .t{width:48px;flex:0 0 48px;font-weight:700;font-variant-numeric:tabular-nums;font-size:14px;color:var(--navy)}
+.item .t small{display:block;font-weight:400;color:var(--sub);font-size:11px}
+.item .b{flex:1;min-width:0}
+.item .h{font-weight:600}
+.item .n{font-size:13px;color:#475467;margin-top:2px;white-space:pre-wrap}
+.item .acts{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;background:#fff;text-decoration:none;color:var(--blue)}
+.badge{font-size:12px;margin-left:4px}
+.note-row{display:flex;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.note-row:first-of-type{border-top:0}
+.note-row .i{flex:0 0 22px}
+.count{font-size:28px;font-weight:800;color:var(--navy)}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.row>*{flex:1;min-width:0}
+label.lb{display:block;font-size:12px;color:var(--sub);margin:0 0 3px}
+input.in,select.in,textarea.in{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 10px;background:#fff;font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 11px;font-size:13px}
+.chip.on{background:var(--navy);color:#fff;border-color:var(--navy)}
+.btn{border:0;border-radius:12px;padding:11px 14px;background:var(--navy);color:#fff;font-weight:600;width:100%}
+.btn.ghost{background:#eef2f6;color:var(--navy)}
+.btn.danger{background:#fdecea;color:#b42318}
+.btn.sm{width:auto;padding:7px 12px;font-size:13px}
+.cur{flex:0 0 86px!important;border:1px solid var(--navy);border-radius:10px;background:#fff;color:var(--navy);font-weight:700;padding:9px 0}
+.cur.twd{background:var(--navy);color:#fff}
+.calc-btn{flex:0 0 46px!important;border:1px solid var(--line);border-radius:10px;background:#fff;padding:9px 0}
+.thumb{width:44px;height:44px;border-radius:8px;object-fit:cover;flex:0 0 44px!important}
+.grp-h{display:flex;justify-content:space-between;align-items:center;font-weight:700;padding:8px 4px 4px;color:var(--navy)}
+.exp{display:flex;align-items:center;gap:10px;background:#fff;border-radius:12px;padding:9px 12px;margin-bottom:6px}
+.exp .b{flex:1;min-width:0}
+.exp .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
+.tag{font-size:11px;border-radius:6px;padding:0 6px;background:#eef4ee;color:#3f6b3a}
+.tag.p{background:#fdf0e6;color:#b25a1c}
+.tag.w{background:#eaf1f8;color:#2f5f86}
+.amt{text-align:right;font-variant-numeric:tabular-nums}
+.amt .j{font-size:12px;color:var(--sub)}
+.amt .tw{font-weight:700}
+.total{display:flex;justify-content:space-between;align-items:baseline}
+.total b{font-size:22px;color:var(--navy)}
+.bar{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}
+.bar .nm{flex:0 0 72px}
+.bar .tr{flex:1;height:10px;background:#eef2f6;border-radius:6px;overflow:hidden}
+.bar .tr i{display:block;height:100%;background:var(--blue);border-radius:6px}
+.bar .v{flex:0 0 86px;text-align:right;font-variant-numeric:tabular-nums}
+.sheet{position:fixed;inset:0;z-index:20;background:rgba(15,23,42,.45);display:flex;align-items:flex-end}
+.sheet[hidden]{display:none}
+.sheet-card{background:var(--bg);width:100%;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:14px 14px calc(16px + var(--safe-b))}
+.sheet-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.sheet-h b{font-size:16px}
+.x{border:0;background:#e4e7ec;border-radius:999px;width:30px;height:30px}
+.calc-disp{background:#fff;border-radius:12px;padding:10px 12px;text-align:right;margin-bottom:8px}
+.calc-disp .e{font-size:13px;color:var(--sub);min-height:20px;word-break:break-all}
+.calc-disp .r{font-size:26px;font-weight:700}
+.calc-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.calc-grid button{border:0;border-radius:12px;background:#fff;padding:14px 0;font-size:18px}
+.calc-grid .op{background:#eef2f6;color:var(--navy)}
+.calc-grid .eq{background:var(--navy);color:#fff}
+.calc-grid .s2{grid-column:span 2}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(86px + var(--safe-b));z-index:30;background:#1b2430;color:#fff;border-radius:12px;padding:9px 14px;font-size:14px;max-width:88vw;text-align:center}
+.sync{display:inline-flex;align-items:center;gap:5px;font-size:12px}
+.dot{width:8px;height:8px;border-radius:50%;background:#98a2b3;display:inline-block}
+.dot.on{background:#32d583}.dot.off{background:#f97066}
+.lock{max-width:420px;margin:40px auto;text-align:center}
+.empty{text-align:center;color:var(--sub);padding:28px 0;font-size:14px}
+.lbx{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center}
+.lbx img{max-width:94vw;max-height:84vh;border-radius:8px}
+.btn.scan{background:#fff;color:var(--navy);border:1.5px dashed var(--navy)}
+.ritem{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.ritem input[type=checkbox]{width:20px;height:20px;flex:0 0 auto}
+.ritem .in{margin:0}.ritem .in.amt{flex:0 0 90px;text-align:right}
+.ritem.off .in{opacity:.45}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="top-title" id="topTitle">東京＋安比高原 2026</div>
+    <div class="top-sub" id="topSub"></div>
+  </header>
+  <main id="view"></main>
+  <nav id="tabs">
+    <button data-tab="trip" class="on"><span class="ti">🗓️</span><span>行程</span></button>
+    <button data-tab="ledger"><span class="ti">🧾</span><span>記帳</span></button>
+    <button data-tab="stats"><span class="ti">📊</span><span>統計</span></button>
+    <button data-tab="settings"><span class="ti">⚙️</span><span>設定</span></button>
+  </nav>
+</div>
+<div id="sheet" class="sheet" hidden><div class="sheet-card" id="sheetCard"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script src="config.js"></script>
+<script src="trip.enc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
