@@ -1,9 +1,11 @@
-window.APP_VERSION="v202612110028";
+window.APP_VERSION="v202612110040";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
 const CFG = window.APP_CONFIG || {};
 const LS_PREFIX = 'tk26_';
+// 只記帳版（ledger/index.html 會設 APP_MODE）：同一本帳、同一組旅行密碼，只是拿掉行程分頁
+const LEDGER_ONLY = window.APP_MODE === 'ledger';
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(LS_PREFIX + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(LS_PREFIX + k, JSON.stringify(v)); } catch {} },
@@ -373,7 +375,7 @@ function openCalc() {
 /* ── 收據掃描 ──
    優先用 Firebase AI Logic（不用任何金鑰）；沒開的話，可以在設定填自己的 Gemini 金鑰（只存在這支手機）。 */
 const AI_MODEL = (CFG.ai && CFG.ai.model) || 'gemini-2.5-flash';
-const CLAUDE_MODEL = (CFG.ai && CFG.ai.claudeModel) || 'claude-opus-5-5';
+const CLAUDE_MODEL = (CFG.ai && CFG.ai.claudeModel) || 'claude-haiku-5-5';
 // 這支手機選的辨識方式：auto（預設）／firebase／gemini／claude
 const scanPref = () => ls.get('scan_pref', 'auto');
 const scanAvail = () => ({ firebase: !!(FB_ON && CFG.ai && CFG.ai.firebase), key: !!ls.get('gemini_key', ''), claude: !!ls.get('claude_key', '') });
@@ -527,6 +529,7 @@ function viewSettings() {
    ${ls.get('claude_key', '') ? '<div class="row"><span style="margin:auto 0">Claude 金鑰已存 ✓</span><button class="btn ghost sm" id="sCKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sCKey" type="password" autocomplete="off" placeholder="Claude API 金鑰（sk-ant-…）"><button class="btn sm" id="sCKeySave" style="flex:0 0 auto">儲存</button></div>'}</div>
   <div class="card"><h3>同步狀態</h3><span class="sync"><i class="dot ${dot}"></i>${lab}</span>${!FB_ON ? '<div class="muted" style="margin-top:4px">目前沒有開雲端同步，記帳只存在這支手機。</div>' : ''}</div>
   ${window.TRIP_PLAIN ? '<div class="card muted">這是預覽版，記帳只存在這個瀏覽器，匯出備份在正式版才能用。</div>' : ''}<div class="card" ${window.TRIP_PLAIN ? 'hidden' : ''}><h3>備份</h3><div class="row"><button class="btn ghost sm" id="sExport">匯出 CSV</button><button class="btn ghost sm" id="sJson">匯出備份檔</button>${FB_ON ? '' : '<label class="btn ghost sm" style="text-align:center">匯入備份<input type="file" accept="application/json,.json" id="sImport" hidden></label>'}</div></div>
+  ${window.TRIP_ENC ? `<div class="card"><h3>版本</h3><div class="muted" style="margin-bottom:8px">${LEDGER_ONLY ? '這是「只記帳」版。' : '這是完整版（行程＋記帳）。'}兩個版本共用同一本帳，用同一組名字和個人密碼。</div><a class="btn ghost sm" id="sSwitch" href="${LEDGER_ONLY ? '../' : 'ledger/'}" style="display:block;text-align:center;text-decoration:none">${LEDGER_ONLY ? '打開完整版（含行程）' : '打開只記帳版'}</a></div>` : ''}
   <div class="card muted">加到主畫面：用 Safari 打開 → 分享按鈕 → 加入主畫面。${window.navigator.standalone ? '（你現在就是從主畫面打開的 👍）' : ''}<br>版本 ${esc(window.APP_VERSION || 'preview')}</div>
   ${window.TRIP_ENC ? '<div class="row"><button class="btn danger" id="sLock">鎖起來（要重新輸入旅行密碼）</button></div>' : ''}`;
   $('#view').innerHTML = h;
@@ -546,7 +549,7 @@ function viewSettings() {
 }
 
 /* ── 導覽 ── */
-let tab = 'trip';
+let tab = LEDGER_ONLY ? 'ledger' : 'trip';
 const VIEWS = { trip: viewTrip, ledger: viewLedger, stats: viewStats, settings: viewSettings };
 function render() { VIEWS[tab](); }
 function bindTabs() {
@@ -557,7 +560,11 @@ function updSub() { const [, lab] = syncLabel(); $('#topSub').textContent = `12/
 
 async function start(trip, id) {
   TRIP = trip; TRIP_ID = id;
-  $('#topTitle').textContent = trip.title;
+  $('#topTitle').textContent = LEDGER_ONLY ? trip.title + '・記帳' : trip.title;
+  if (LEDGER_ONLY) {
+    const tb = document.querySelector('#tabs [data-tab="trip"]'); if (tb) tb.remove();
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  }
   bindTabs(); updSub(); render();
   connectFirebase();
   setInterval(() => { if (tab === 'trip') viewTrip(); }, 60e3);

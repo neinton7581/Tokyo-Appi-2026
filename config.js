@@ -9,5 +9,5 @@ window.APP_CONFIG = {
     messagingSenderId: '26203083281',
     appId: '1:26203083281:web:200797173315678e1217b0'
   },
-  ai: { firebase: false, model: 'gemini-2.5-flash', claudeModel: 'claude-opus-5-5' }
+  ai: { firebase: false, model: 'gemini-2.5-flash', claudeModel: 'claude-haiku-5-5' }
 };
