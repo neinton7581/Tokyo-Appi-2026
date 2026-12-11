@@ -16,6 +16,11 @@
 <link rel="icon" href="icon-192.png">
 <style>:root{--navy:#1d3557;--ink:#1b2430;--sub:#667085;--line:#e4e7ec;--bg:#f4f6f9;--card:#fff;--accent:#e76f51;--ok:#2a9d8f;--warn:#e9a23b;--blue:#457b9d;--safe-b:env(safe-area-inset-bottom);--safe-t:env(safe-area-inset-top)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* iPhone：關掉「點兩下放大」（連按計算機、按鈕時整頁會被放大、版面跑掉），雙指縮放仍可用 */
+*{touch-action:manipulation}
+/* 打字時把底部分頁列藏起來，避免它浮在鍵盤上面擋住欄位 */
+body:has(input:not([type=checkbox]):not([type=file]):focus,textarea:focus,select:focus) #tabs{visibility:hidden}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
 #top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:calc(var(--safe-t) + 10px) 16px 10px}

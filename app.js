@@ -1,4 +1,4 @@
-window.APP_VERSION="v202612110040";
+window.APP_VERSION="v202612110054";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
@@ -6,6 +6,22 @@ const CFG = window.APP_CONFIG || {};
 const LS_PREFIX = 'tk26_';
 // 只記帳版（ledger/index.html 會設 APP_MODE）：同一本帳、同一組旅行密碼，只是拿掉行程分頁
 const LEDGER_ONLY = window.APP_MODE === 'ledger';
+// iPhone：快速連點兩下（例如連按計算機、儲存鈕）會把整頁放大、頂欄和分頁列跑位。
+// 新版 iOS 不理 CSS 的 touch-action，所以在這裡擋掉第二下的放大，並照常送出那一下點擊。雙指縮放不受影響。
+(() => {
+  let lastEnd = 0, sx = 0, sy = 0, moved = false;
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; moved = e.touches.length > 1; }, { passive: true });
+  document.addEventListener('touchmove', e => { const t = e.touches[0]; if (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10) moved = true; }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (moved || e.touches.length) return;
+    const now = Date.now(), t = e.target;
+    if (now - lastEnd < 350 && t instanceof Element && !t.closest('input,textarea,select,[contenteditable="true"]')) {
+      e.preventDefault();
+      t.click();
+    }
+    lastEnd = now;
+  }, { passive: false });
+})();
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(LS_PREFIX + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(LS_PREFIX + k, JSON.stringify(v)); } catch {} },
@@ -525,8 +541,8 @@ function viewSettings() {
   <div class="card"><h3>收據掃描</h3><div class="muted" style="margin-bottom:6px">${sm === 'firebase' ? '目前用：內建 Gemini（不用金鑰）✓' : sm === 'key' ? '目前用：你自己的 Gemini 金鑰 ✓' : sm === 'claude' ? '目前用：你自己的 Claude 金鑰 ✓' : '還沒開啟。'}</div>
    ${(() => { const a = scanAvail(), opts = [['auto', '自動'], ...(a.firebase ? [['firebase', '內建 Gemini']] : []), ...(a.key ? [['gemini', '我的 Gemini 金鑰']] : []), ...(a.claude ? [['claude', '我的 Claude 金鑰']] : [])]; return opts.length > 2 ? `<div class="chips" id="sPref">${opts.map(([v, l]) => `<button class="chip ${scanPref() === v ? 'on' : ''}" data-p="${v}">${l}</button>`).join('')}</div>` : ''; })()}
    <div class="muted" style="margin:6px 0">可以另外貼自己的 Gemini 或 Claude API 金鑰。金鑰只存在這支手機，不會同步、不會給別人，費用算在金鑰主人的帳號。</div>
-   ${ls.get('gemini_key', '') ? '<div class="row"><span style="margin:auto 0">Gemini 金鑰已存 ✓</span><button class="btn ghost sm" id="sKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sKey" type="password" autocomplete="off" placeholder="Gemini API 金鑰"><button class="btn sm" id="sKeySave" style="flex:0 0 auto">儲存</button></div>'}
-   ${ls.get('claude_key', '') ? '<div class="row"><span style="margin:auto 0">Claude 金鑰已存 ✓</span><button class="btn ghost sm" id="sCKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sCKey" type="password" autocomplete="off" placeholder="Claude API 金鑰（sk-ant-…）"><button class="btn sm" id="sCKeySave" style="flex:0 0 auto">儲存</button></div>'}</div>
+   ${ls.get('gemini_key', '') ? '<div class="row"><span style="margin:auto 0">Gemini 金鑰已存 ✓</span><button class="btn ghost sm" id="sKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Gemini API 金鑰"><button class="btn sm" id="sKeySave" style="flex:0 0 auto">儲存</button></div>'}
+   ${ls.get('claude_key', '') ? '<div class="row"><span style="margin:auto 0">Claude 金鑰已存 ✓</span><button class="btn ghost sm" id="sCKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sCKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Claude API 金鑰（sk-ant-…）"><button class="btn sm" id="sCKeySave" style="flex:0 0 auto">儲存</button></div>'}</div>
   <div class="card"><h3>同步狀態</h3><span class="sync"><i class="dot ${dot}"></i>${lab}</span>${!FB_ON ? '<div class="muted" style="margin-top:4px">目前沒有開雲端同步，記帳只存在這支手機。</div>' : ''}</div>
   ${window.TRIP_PLAIN ? '<div class="card muted">這是預覽版，記帳只存在這個瀏覽器，匯出備份在正式版才能用。</div>' : ''}<div class="card" ${window.TRIP_PLAIN ? 'hidden' : ''}><h3>備份</h3><div class="row"><button class="btn ghost sm" id="sExport">匯出 CSV</button><button class="btn ghost sm" id="sJson">匯出備份檔</button>${FB_ON ? '' : '<label class="btn ghost sm" style="text-align:center">匯入備份<input type="file" accept="application/json,.json" id="sImport" hidden></label>'}</div></div>
   ${window.TRIP_ENC ? `<div class="card"><h3>版本</h3><div class="muted" style="margin-bottom:8px">${LEDGER_ONLY ? '這是「只記帳」版。' : '這是完整版（行程＋記帳）。'}兩個版本共用同一本帳，用同一組名字和個人密碼。</div><a class="btn ghost sm" id="sSwitch" href="${LEDGER_ONLY ? '../' : 'ledger/'}" style="display:block;text-align:center;text-decoration:none">${LEDGER_ONLY ? '打開完整版（含行程）' : '打開只記帳版'}</a></div>` : ''}
