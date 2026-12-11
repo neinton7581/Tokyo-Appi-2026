@@ -1,5 +1,5 @@
 // VERSION 由 build 填入：完整版是 full:vXXXX，只記帳版（ledger/）是 ledger:vXXXX，兩版的快取各自分開
-const VERSION = 'full:v202612110227';
+const VERSION = 'full:v202612110246';
 const KIND = VERSION.split(':')[0];
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'trip.enc.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fb/firebase-app.js', 'fb/firebase-auth.js', 'fb/firebase-firestore.js', 'fb/firebase-ai.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL))); });

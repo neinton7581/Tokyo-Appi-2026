@@ -26,7 +26,9 @@ html{min-height:calc(100% + env(safe-area-inset-top))}
 body:has(input:not([type=checkbox]):not([type=file]):focus,textarea:focus,select:focus) #tabs{visibility:hidden}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC",sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
-#top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:calc(var(--safe-t) + 10px) 16px 10px}
+/* 新版 iOS 主畫面模式會在狀態列下方蓋一層由淺到深的霧面，大約延伸到狀態列高度的 1.6 倍（動態島機型約 98pt），
+   標題要放在霧面下面才不會糊掉。一般瀏覽器裡狀態列高度是 0，就維持 10px。 */
+#top{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:max(10px, calc(var(--safe-t) * 1.6 + 4px)) 16px 10px}
 .top-title{font-weight:700;font-size:17px}
 .top-sub{font-size:12px;opacity:.8;min-height:18px}
 main{padding:12px 12px calc(84px + var(--safe-b))}
