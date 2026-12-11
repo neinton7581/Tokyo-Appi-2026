@@ -1,13 +1,26 @@
-window.APP_VERSION="v202612110054";
+window.APP_VERSION="v202612110227";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
 const CFG = window.APP_CONFIG || {};
 const LS_PREFIX = 'tk26_';
-// 只記帳版（ledger/index.html 會設 APP_MODE）：同一本帳、同一組旅行密碼，只是拿掉行程分頁
+// 只記帳版（ledger/index.html 會設 APP_MODE）：同一本帳，但密碼不同、只解得開日期，看不到行程。
+// 完整版密碼解開的資料裡附了記帳版密碼（ledgerKey），所以拿到完整版密碼的人兩邊都能開。
 const LEDGER_ONLY = window.APP_MODE === 'ledger';
-// iPhone：快速連點兩下（例如連按計算機、儲存鈕）會把整頁放大、頂欄和分頁列跑位。
-// 新版 iOS 不理 CSS 的 touch-action，所以在這裡擋掉第二下的放大，並照常送出那一下點擊。雙指縮放不受影響。
+const PASS_KEY = LEDGER_ONLY ? 'pass_ledger' : 'pass';
+// iPhone：整個 app 不讓畫面放大（點兩下、雙指都不行），版面才不會跑掉。
+// 新版 iOS 不理 CSS 的 touch-action 和 viewport 的 user-scalable，所以用觸控事件擋：
+// 雙指：擋掉 gesture 事件和多指移動；點兩下：擋掉第二下的放大，並照常送出那一下點擊。
+['gesturestart', 'gesturechange', 'gestureend'].forEach(n => document.addEventListener(n, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+// iPhone 的 Safari「頁面縮放」不是 100%（例如 85%）時，主畫面 app 也會整個縮小，
+// 但狀態列的留白沒跟著換算，標題就被擠進動態島底下的霧面。偵測到就把整頁放大回 100%。
+function fixPageZoom() {
+  const vv = window.visualViewport; if (!vv || !/iPhone/.test(navigator.userAgent)) return;
+  // 雙指放大已經被擋掉，所以畫面比例小於 1 只會是「頁面縮放」造成的；用 CSS zoom 抵銷回 100%
+  document.documentElement.style.zoom = vv.scale < 0.98 ? (1 / vv.scale).toFixed(3) : '';
+}
+fixPageZoom(); window.addEventListener('resize', fixPageZoom); window.visualViewport && visualViewport.addEventListener('resize', fixPageZoom);
 (() => {
   let lastEnd = 0, sx = 0, sy = 0, moved = false;
   document.addEventListener('touchstart', e => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; moved = e.touches.length > 1; }, { passive: true });
@@ -40,12 +53,16 @@ const toMin = t => { if (!t) return null; const [h, m] = t.split(':').map(Number
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 async function tripIdFor(pass) { return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('trip:' + pass))).slice(0, 32); }
-async function decryptTrip(pass) {
-  const E = window.TRIP_ENC;
+async function decryptTrip(pass, E = window.TRIP_ENC) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
   const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64d(E.salt), iterations: E.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(E.iv) }, key, b64d(E.data));
   return JSON.parse(new TextDecoder().decode(pt));
+}
+// 讀另一個版本的加密檔（完整版 ↔ 記帳版），用來認出使用者輸入的是哪一組密碼
+async function otherEnc() {
+  const t = await (await fetch(LEDGER_ONLY ? '../trip.enc.js' : 'ledger/trip.enc.js', { cache: 'no-store' })).text();
+  return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
 }
 
 let TRIP = null, TRIP_ID = 'preview';
@@ -81,9 +98,10 @@ const Store = {
     if (this.remote) { try { await this.remote.del(id); } catch { this.pendingDel.add(id); } } else if (FB_ON) this.pendingDel.add(id);
     this.emit();
   },
-  async setMeta(patch) { Object.assign(this.meta, patch); this.emit(); if (this.remote) try { await this.remote.setMeta({ rate: this.meta.rate }); } catch {} }
+  async setMeta(patch) { Object.assign(this.meta, patch); this.emit(); }
 };
 Store.load('ledger');
+if (ls.get('fx', null)) Store.meta.rate = ls.get('fx').rate;
 if (!FB_ON) Store.pendingDel.clear();
 // 舊格式（split）轉成參與的人（parts）
 const partsOf = e => Array.isArray(e.parts) && e.parts.length ? e.parts
@@ -125,8 +143,7 @@ async function connectFirebase() {
     const clean = e => { const o = { ...e }; delete o._local; return o; };
     Store.remote = {
       put: e => F.setDoc(F.doc(col, e.id), clean(e)),
-      del: id => F.deleteDoc(F.doc(col, id)),
-      setMeta: m => F.setDoc(tripRef, { rate: m.rate }, { merge: true })
+      del: id => F.deleteDoc(F.doc(col, id))
     };
     unsub.push(F.onSnapshot(F.collection(tripRef, 'members'), s => {
       Store.people = s.docs.map(d => ({ uid: d.id, name: d.data().name || '' })).filter(p => p.name).sort((a, b) => (a.name > b.name ? 1 : -1));
@@ -149,7 +166,6 @@ async function connectFirebase() {
         [...Store.pendingDel].forEach(id => Store.remote.del(id).then(() => { Store.pendingDel.delete(id); Store.emit(); }).catch(() => {}));
       }
     }, err => { console.warn('expenses', err); Store.status = 'error'; Store.emit(); }));
-    unsub.push(F.onSnapshot(tripRef, s => { const d = s.data(); if (d && d.rate) { Store.meta.rate = d.rate; Store.emit(); } }, () => {}));
   });
 }
 async function joinTrip(name, code, isNew) {
@@ -176,8 +192,34 @@ async function joinTrip(name, code, isNew) {
   }
 }
 const syncLabel = () => ({ local: ['', '只存在這支手機'], connecting: ['', '連線中…'], signedout: ['', '還沒加入記帳'], online: ['on', '已同步'], cache: ['', '離線，連上網會自動同步'], error: ['off', '同步失敗，資料先存在手機'] })[Store.status];
+// 頂欄的小字：只講記帳狀態，一句話講完（不要「記帳還沒加入記帳」這種重複）
+const topLabel = () => ({ local: '記帳只存在這支手機', connecting: '記帳連線中…', signedout: '還沒加入記帳', online: '記帳已同步', cache: '離線中，連上網會自動同步', error: '記帳同步失敗，先存在手機' })[Store.status];
 
-const twd = e => e.currency === 'TWD' ? (e.amt || 0) : Math.round((e.amt || 0) * (Store.meta.rate || 0.21));
+/* ── 匯率：自動抓國際匯率（中間價，來源每天更新，這裡每小時檢查一次）──
+   每筆日幣記帳存下當時的匯率（e.rate），之後匯率變動不會改到舊帳，分帳金額才不會一直跳。 */
+const FX_SRC = [
+  ['https://open.er-api.com/v6/latest/JPY', d => d.rates && d.rates.TWD],
+  ['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/jpy.min.json', d => d.jpy && d.jpy.twd]
+];
+let fxBusy = null;
+function refreshFx(force) {
+  const f = ls.get('fx', null);
+  if (!force && f && Date.now() - f.ts < 60 * 60e3) return Promise.resolve(true);
+  if (!fxBusy) fxBusy = (async () => {
+    for (const [url, pick] of FX_SRC) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) continue;
+        const v = Number(pick(await r.json()));
+        if (v > 0.05 && v < 1) { const rate = +v.toFixed(4); ls.set('fx', { rate, ts: Date.now() }); Store.meta.rate = rate; Store.emit(); return true; }
+      } catch {}
+    }
+    return false;
+  })().finally(() => { fxBusy = null; });
+  return fxBusy;
+}
+const liveRate = () => ls.get('fx', null) ? Store.meta.rate : 0;   // 0 = 還沒抓到過即時匯率
+const rateOf = e => e.rate || Store.meta.rate || 0.21;
+const twd = e => e.currency === 'TWD' ? (e.amt || 0) : Math.round((e.amt || 0) * rateOf(e));
 const dayLabel = d => { const x = TRIP.days.find(v => v.date === d); return d ? `${+d.slice(5, 7)}/${+d.slice(8)}${x ? ' ' + x.wd : ''}` : '未分日'; };
 
 /* ── 行程 ── */
@@ -306,7 +348,7 @@ function readForm() {
   form.amt = $('#fAmt').value; const p = $('#fPayer'); form.payer = p ? p.value : (me() || Store.members()[0] || '');
 }
 function updConv() {
-  const a = parseFloat($('#fAmt').value) || 0, r = Store.meta.rate || 0.21;
+  const a = parseFloat($('#fAmt').value) || 0, r = rateOf(form);
   $('#fConv').textContent = a ? (form.currency === 'JPY' ? `≈ NT$${fmt(a * r)}（匯率 ${r}）` : `≈ ¥${fmt(a / r)}`) : '';
 }
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -316,6 +358,9 @@ function buildExp(base) {
   let parts = (base.parts || members).filter(p => members.includes(p));
   if (!parts.length) parts = [base.payer || me()];
   const e = { id: base.id || newId(), date: base.date, cat: base.cat, store: (base.store || '').trim(), name: (base.name || '').trim(), amt: Math.round(base.amt), currency: base.currency, pay: base.pay, payer: base.payer || me(), parts, thumb: base.thumb || null, by: me() || '' };
+  // 日幣：存下記帳當時的匯率（改舊帳時沿用原本的匯率）；還沒抓到過即時匯率就先不存，之後顯示用最新匯率
+  const r = base.rate || liveRate();
+  if (e.currency !== 'TWD' && r) e.rate = r;
   if (FB_ON && Store.self) {
     const u = new Set([Store.self.uid]); parts.concat([e.payer]).forEach(n => { const x = Store.uidOf(n); if (x) u.add(x); });
     e.uids = [...u]; e.byUid = Store.self.uid;
@@ -379,7 +424,7 @@ function openCalc() {
   openSheet(`<div class="sheet-h"><b>計算機（${form.currency === 'JPY' ? '日幣' : '台幣'}）</b><button class="x" data-close>✕</button></div>
    <div class="calc-disp"><div class="e" id="cE"></div><div class="r" id="cR"></div><div class="muted" id="cT"></div></div>
    <div class="calc-grid">${keys.map(k => `<button data-k="${k}" class="${'C()÷×-+'.includes(k) ? 'op' : k === '=' ? 'eq' : ''}">${k}</button>`).join('')}<button data-k="⌫" class="op">⌫</button><button data-k="use" class="eq s2">↓ 填入金額</button><button data-k="÷2" class="op">÷ 2 人</button></div>`, () => {
-    const upd = () => { const v = calc(ex); $('#cE').textContent = ex || '—'; $('#cR').textContent = (form.currency === 'JPY' ? '¥ ' : 'NT$ ') + fmt(v); const r = Store.meta.rate || .21; $('#cT').textContent = form.currency === 'JPY' ? `≈ NT$ ${fmt(v * r)}` : `≈ ¥ ${fmt(v / r)}`; };
+    const upd = () => { const v = calc(ex); $('#cE').textContent = ex || '—'; $('#cR').textContent = (form.currency === 'JPY' ? '¥ ' : 'NT$ ') + fmt(v); const r = rateOf(form); $('#cT').textContent = form.currency === 'JPY' ? `≈ NT$ ${fmt(v * r)}` : `≈ ¥ ${fmt(v / r)}`; };
     upd();
     $('.calc-grid').onclick = e => { const k = e.target.dataset.k; if (!k) return;
       if (k === 'C') ex = ''; else if (k === '⌫') ex = ex.slice(0, -1); else if (k === '=') ex = String(Math.round(calc(ex) * 100) / 100);
@@ -518,7 +563,7 @@ function viewStats() {
   let tx = pairDebts(list);
   if (FB_ON && self) tx = tx.filter(([a, b]) => a === self || b === self);
   const top = list.slice().sort((a, b) => twd(b) - twd(a)).slice(0, 10);
-  let h = `<div class="card"><div class="muted">${FB_ON ? '你看得到的總支出' : '旅行總支出'}</div><div class="count">NT$${fmt(total)}</div><div class="muted">${list.length} 筆・日幣匯率 ${Store.meta.rate}</div></div>`;
+  let h = `<div class="card"><div class="muted">${FB_ON ? '你看得到的總支出' : '旅行總支出'}</div><div class="count">NT$${fmt(total)}</div><div class="muted">${list.length} 筆・日幣用每筆記帳當時的匯率</div></div>`;
   if (members.length > 1) h += `<div class="card"><h3>分帳結算</h3>${self ? `<div class="muted" style="margin-bottom:6px">${esc(self)}：付了 NT$${fmt(myPaid)}・自己該出 NT$${fmt(myShare)}</div>` : ''}
     <div style="font-weight:600">${tx.length ? tx.map(([a, b, v]) => `${a === self ? '你' : esc(a)} 要給 ${b === self ? '你' : esc(b)} NT$${fmt(v)}`).join('<br>') : '目前兩清 👍'}</div>
     ${FB_ON ? '<div class="muted" style="margin-top:6px">只算有你參與的帳，所以每個人看到的是自己跟別人之間的結果。</div>' : ''}</div>`;
@@ -536,8 +581,10 @@ function viewSettings() {
   if (FB_ON) h += `<div class="card"><h3>記帳帳號</h3>${Store.self ? `<div>目前登入：<b>${esc(Store.self.name)}</b></div><div class="muted" style="margin:4px 0 8px">已加入的人：${esc(Store.members().join('、') || '—')}</div><button class="btn ghost sm" id="sOut">登出記帳帳號</button>` : '<div class="muted">還沒加入，到「記帳」頁用名字和個人密碼加入。</div>'}</div>`;
   else h += `<div class="card"><h3>我是誰</h3><div class="muted" style="margin-bottom:6px">記帳時「誰付的」會預設選你。</div><select class="in" id="sMe"><option value="">（還沒選）</option>${m.members.map(x => `<option ${me() === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
   <div class="card"><h3>一起記帳的人</h3><div class="muted" style="margin-bottom:6px">用逗號分開。</div><input class="in" id="sMembers" value="${esc(m.members.join(', '))}"></div>`;
-  h += `<div class="card"><h3>日幣匯率</h3><div class="muted" style="margin-bottom:6px">1 日圓 = ? 台幣${FB_ON ? '，大家會同步' : ''}。</div><input class="in" id="sRate" type="number" step="0.001" inputmode="decimal" value="${m.rate}"></div>
-  <div class="row"><button class="btn" id="sSave">儲存設定</button></div>
+  const fx = ls.get('fx', null), fxT = fx ? new Date(fx.ts).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  h += `<div class="card"><h3>日幣匯率</h3><div>1 日圓 ≈ <b>${fx ? fx.rate : '—'}</b> 台幣</div><div class="muted" style="margin:4px 0 8px">${fx ? `自動抓國際匯率，每小時更新（${fxT} 抓的）。` : '還沒抓到即時匯率，連上網就會自動更新。'}每筆日幣記帳會存下當時的匯率，之後匯率變動不會改到舊帳。</div><button class="btn ghost sm" id="sFx">立刻更新匯率</button></div>
+  ${FB_ON ? '' : '<div class="row"><button class="btn" id="sSave">儲存設定</button></div>'}`;
+  h += `
   <div class="card"><h3>收據掃描</h3><div class="muted" style="margin-bottom:6px">${sm === 'firebase' ? '目前用：內建 Gemini（不用金鑰）✓' : sm === 'key' ? '目前用：你自己的 Gemini 金鑰 ✓' : sm === 'claude' ? '目前用：你自己的 Claude 金鑰 ✓' : '還沒開啟。'}</div>
    ${(() => { const a = scanAvail(), opts = [['auto', '自動'], ...(a.firebase ? [['firebase', '內建 Gemini']] : []), ...(a.key ? [['gemini', '我的 Gemini 金鑰']] : []), ...(a.claude ? [['claude', '我的 Claude 金鑰']] : [])]; return opts.length > 2 ? `<div class="chips" id="sPref">${opts.map(([v, l]) => `<button class="chip ${scanPref() === v ? 'on' : ''}" data-p="${v}">${l}</button>`).join('')}</div>` : ''; })()}
    <div class="muted" style="margin:6px 0">可以另外貼自己的 Gemini 或 Claude API 金鑰。金鑰只存在這支手機，不會同步、不會給別人，費用算在金鑰主人的帳號。</div>
@@ -545,23 +592,24 @@ function viewSettings() {
    ${ls.get('claude_key', '') ? '<div class="row"><span style="margin:auto 0">Claude 金鑰已存 ✓</span><button class="btn ghost sm" id="sCKeyDel" style="flex:0 0 auto">移除</button></div>' : '<div class="row"><input class="in" id="sCKey" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Claude API 金鑰（sk-ant-…）"><button class="btn sm" id="sCKeySave" style="flex:0 0 auto">儲存</button></div>'}</div>
   <div class="card"><h3>同步狀態</h3><span class="sync"><i class="dot ${dot}"></i>${lab}</span>${!FB_ON ? '<div class="muted" style="margin-top:4px">目前沒有開雲端同步，記帳只存在這支手機。</div>' : ''}</div>
   ${window.TRIP_PLAIN ? '<div class="card muted">這是預覽版，記帳只存在這個瀏覽器，匯出備份在正式版才能用。</div>' : ''}<div class="card" ${window.TRIP_PLAIN ? 'hidden' : ''}><h3>備份</h3><div class="row"><button class="btn ghost sm" id="sExport">匯出 CSV</button><button class="btn ghost sm" id="sJson">匯出備份檔</button>${FB_ON ? '' : '<label class="btn ghost sm" style="text-align:center">匯入備份<input type="file" accept="application/json,.json" id="sImport" hidden></label>'}</div></div>
-  ${window.TRIP_ENC ? `<div class="card"><h3>版本</h3><div class="muted" style="margin-bottom:8px">${LEDGER_ONLY ? '這是「只記帳」版。' : '這是完整版（行程＋記帳）。'}兩個版本共用同一本帳，用同一組名字和個人密碼。</div><a class="btn ghost sm" id="sSwitch" href="${LEDGER_ONLY ? '../' : 'ledger/'}" style="display:block;text-align:center;text-decoration:none">${LEDGER_ONLY ? '打開完整版（含行程）' : '打開只記帳版'}</a></div>` : ''}
+  ${window.TRIP_ENC && (!LEDGER_ONLY || ls.get('pass', '')) ? `<div class="card"><h3>版本</h3><div class="muted" style="margin-bottom:8px">${LEDGER_ONLY ? '這是「只記帳」版。' : '這是完整版（行程＋記帳）。'}兩個版本共用同一本帳，記帳用同一組名字和個人密碼。</div><a class="btn ghost sm" id="sSwitch" href="${LEDGER_ONLY ? '../' : 'ledger/'}" style="display:block;text-align:center;text-decoration:none">${LEDGER_ONLY ? '打開完整版（含行程）' : '打開只記帳版'}</a></div>` : ''}
   <div class="card muted">加到主畫面：用 Safari 打開 → 分享按鈕 → 加入主畫面。${window.navigator.standalone ? '（你現在就是從主畫面打開的 👍）' : ''}<br>版本 ${esc(window.APP_VERSION || 'preview')}</div>
   ${window.TRIP_ENC ? '<div class="row"><button class="btn danger" id="sLock">鎖起來（要重新輸入旅行密碼）</button></div>' : ''}`;
   $('#view').innerHTML = h;
   const sMe = $('#sMe'); if (sMe) sMe.onchange = e => { ls.set('me', e.target.value); form = null; toast('已設定'); };
   const so = $('#sOut'); if (so) so.onclick = async () => { if (await ask('登出記帳帳號？之後用同一個名字和個人密碼就能登回來', '登出')) { form = null; await FB.A.signOut(FB.auth); toast('已登出'); } };
-  $('#sSave').onclick = async () => { const r = parseFloat($('#sRate').value); const mi = $('#sMembers'); const mem = mi ? mi.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean) : m.members; if (!mem.length || !(r > 0)) { toast('請確認名字和匯率'); return; } await Store.setMeta({ members: mem, rate: r }); form = null; toast('設定已儲存'); viewSettings(); };
+  const ss = $('#sSave'); if (ss) ss.onclick = async () => { const mi = $('#sMembers'); const mem = mi ? mi.value.split(/[,，、]/).map(s => s.trim()).filter(Boolean) : m.members; if (!mem.length) { toast('請填一起記帳的人'); return; } await Store.setMeta({ members: mem }); form = null; toast('設定已儲存'); viewSettings(); };
+  $('#sFx').onclick = async () => { toast('更新中…'); toast(await refreshFx(true) ? '匯率已更新' : '連不上匯率網站，等一下再試'); viewSettings(); };
   const ks = $('#sKeySave'); if (ks) ks.onclick = () => { const k = $('#sKey').value.trim(); if (k.length < 20) { toast('金鑰看起來不完整'); return; } ls.set('gemini_key', k); toast('已存在這支手機'); viewSettings(); };
   const kd = $('#sKeyDel'); if (kd) kd.onclick = () => { ls.del('gemini_key'); toast('已移除'); viewSettings(); };
   const cks = $('#sCKeySave'); if (cks) cks.onclick = () => { const k = $('#sCKey').value.trim(); if (!k.startsWith('sk-ant-') || k.length < 30) { toast('Claude 金鑰應該是 sk-ant- 開頭'); return; } ls.set('claude_key', k); ls.set('scan_pref', 'claude'); toast('已存在這支手機，收據掃描改用 Claude'); viewSettings(); };
   const ckd = $('#sCKeyDel'); if (ckd) ckd.onclick = () => { ls.del('claude_key'); if (scanPref() === 'claude') ls.set('scan_pref', 'auto'); toast('已移除'); viewSettings(); };
   const sp = $('#sPref'); if (sp) sp.onclick = e => { const p = e.target.dataset.p; if (!p) return; ls.set('scan_pref', p); toast('已切換'); viewSettings(); };
   const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
-  $('#sExport').onclick = () => { const rows = [['日期', '分類', '店名', '品項', '幣別', '金額', '台幣', '付款方式', '誰付', '算誰的']].concat(Store.list().map(e => [e.date, e.cat, e.store, e.name, e.currency, e.amt, twd(e), e.pay, e.payer, partsOf(e).join('、')])); dl('東京安比記帳.csv', '﻿' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); };
+  $('#sExport').onclick = () => { const rows = [['日期', '分類', '店名', '品項', '幣別', '金額', '匯率', '台幣', '付款方式', '誰付', '算誰的']].concat(Store.list().map(e => [e.date, e.cat, e.store, e.name, e.currency, e.amt, e.currency === 'TWD' ? '' : rateOf(e), twd(e), e.pay, e.payer, partsOf(e).join('、')])); dl('東京安比記帳.csv', '﻿' + rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'); };
   $('#sJson').onclick = () => dl('東京安比記帳備份.json', JSON.stringify({ meta: Store.meta, items: Store.list().map(stripPriv) }), 'application/json');
   const si = $('#sImport'); if (si) si.onchange = ev => { const f = ev.target.files[0]; if (!f) return; f.text().then(async t => { try { const d = JSON.parse(t); const arr = (d.items || []).filter(x => x && x.id && x.name); if (!(await ask(`匯入 ${arr.length} 筆？同一筆以備份檔為準`, '匯入'))) return; for (const x of arr) await Store.put({ ...x, amt: Number(x.amt) || 0 }); toast('匯入完成'); } catch { toast('檔案格式不對'); } }); };
-  const lk = $('#sLock'); if (lk) lk.onclick = async () => { if (await ask('鎖起來後要重新輸入旅行密碼，記帳資料不會不見', '鎖起來')) { ls.del('pass'); location.reload(); } };
+  const lk = $('#sLock'); if (lk) lk.onclick = async () => { if (await ask('鎖起來後要重新輸入旅行密碼，記帳資料不會不見', '鎖起來')) { ls.del(PASS_KEY); location.reload(); } };
 }
 
 /* ── 導覽 ── */
@@ -572,7 +620,7 @@ function bindTabs() {
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); window.scrollTo(0, 0); render(); });
   Store.on(() => { if (tab === 'stats') viewStats(); else if (tab === 'ledger' && !document.activeElement?.matches('input,select,textarea')) viewLedger(); else if (tab === 'settings' && !document.activeElement?.matches('input,select')) viewSettings(); updSub(); });
 }
-function updSub() { const [, lab] = syncLabel(); $('#topSub').textContent = `12/13–12/20・記帳${lab}`; }
+function updSub() { $('#topSub').textContent = topLabel(); }
 
 async function start(trip, id) {
   TRIP = trip; TRIP_ID = id;
@@ -583,23 +631,49 @@ async function start(trip, id) {
   }
   bindTabs(); updSub(); render();
   connectFirebase();
-  setInterval(() => { if (tab === 'trip') viewTrip(); }, 60e3);
+  refreshFx();
+  setInterval(() => { refreshFx(); if (tab === 'trip') viewTrip(); }, 60e3);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshFx(); });
+  window.addEventListener('online', () => refreshFx());
 }
 
 function lockScreen(msg) {
   $('#tabs').hidden = true;
   $('#view').innerHTML = `<div class="lock card"><div style="font-size:40px">🗝️</div><h3>輸入旅行密碼</h3><div class="muted" style="margin-bottom:10px">念滕會傳給你。只要輸入一次，這支手機會記住。</div><input class="in" id="pw" autocomplete="off" autocapitalize="off" placeholder="旅行密碼"><div class="muted" id="pwErr" style="color:#b42318;min-height:20px;margin:6px 0">${esc(msg || '')}</div><button class="btn" id="pwGo">打開</button></div>`;
-  const go = async () => { const p = $('#pw').value.trim().toLowerCase(); if (!p) return; try { const t = await decryptTrip(p); ls.set('pass', p); $('#tabs').hidden = false; start(t, await tripIdFor(p)); } catch { $('#pwErr').textContent = '密碼不對，再確認一下'; } };
+  const go = async () => { const p = $('#pw').value.trim().toLowerCase(); if (!p) return; $('#pwErr').textContent = '確認中…'; const r = await unlock(p); if (r === 'ok') $('#tabs').hidden = false; else if (!r) $('#pwErr').textContent = '密碼不對，再確認一下'; };
   $('#pwGo').onclick = go; $('#pw').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
+
+// 用一組密碼打開：先試這個版本；不對的話，看看是不是另一個版本的密碼
+//  - 完整版輸入記帳版密碼 → 轉去記帳版
+//  - 記帳版輸入完整版密碼 → 用附在裡面的記帳版密碼打開
+async function unlock(pass, depth = 0) {
+  try {
+    const t = await decryptTrip(pass);
+    ls.set(PASS_KEY, pass);
+    if (!LEDGER_ONLY && t.ledgerKey) ls.set('pass_ledger', t.ledgerKey);
+    start(t, t.tripId || await tripIdFor(pass));
+    return 'ok';
+  } catch {}
+  if (depth) return '';
+  try {
+    const o = await decryptTrip(pass, await otherEnc());
+    if (LEDGER_ONLY) { if (!o.ledgerKey) return ''; ls.set('pass', pass); return unlock(o.ledgerKey, 1); }
+    ls.set('pass_ledger', pass); location.replace('ledger/'); return 'redirect';
+  } catch {}
+  return '';
 }
 
 async function boot() {
   if (window.TRIP_PLAIN) return start(window.TRIP_PLAIN, 'preview');
-  const fromHash = new URLSearchParams(location.hash.slice(1)).get('k');
-  const pass = (fromHash || ls.get('pass', '') || '').trim().toLowerCase();
-  if (!pass) return lockScreen();
-  try { const t = await decryptTrip(pass); ls.set('pass', pass); start(t, await tripIdFor(pass)); }
-  catch { ls.del('pass'); lockScreen(fromHash ? '連結裡的密碼不對' : ''); }
+  const norm = v => String(v || '').trim().toLowerCase();
+  const fromHash = norm(new URLSearchParams(location.hash.slice(1)).get('k'));
+  const saved = norm(ls.get(PASS_KEY, ''));
+  // 主畫面圖示的網址可能還帶著舊密碼，所以連結裡的不對時，再試這支手機記住的
+  if (fromHash && await unlock(fromHash)) return;
+  if (saved && saved !== fromHash && await unlock(saved)) return;
+  if (saved) ls.del(PASS_KEY);
+  lockScreen(fromHash || saved ? '旅行密碼換新了，請輸入念滕新給的密碼' : '');
 }
 
 /* ── Service worker（離線可用＋更新提示）── */
