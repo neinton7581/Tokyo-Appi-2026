@@ -1,4 +1,4 @@
-window.APP_VERSION="v202612110008";
+window.APP_VERSION="v202612110019";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
@@ -73,7 +73,7 @@ const partsOf = e => Array.isArray(e.parts) && e.parts.length ? e.parts
 
 const FBV = '12.19.0';
 const FB = { app: null, A: null, F: null, auth: null, db: null, ready: null };
-const fbUrl = n => `fb/firebase-${n}.js`;
+const fbUrl = n => new URL(`fb/firebase-${n}.js`, location.href).href;
 const emailFor = async name => `m${hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(name.trim()))).slice(0, 16)}.${TRIP_ID.slice(0, 10)}@example.com`;
 
 async function connectFirebase() {
