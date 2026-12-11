@@ -1,4 +1,4 @@
-window.APP_VERSION="v202612110246";
+window.APP_VERSION="v202612110645";
 /* 東京＋安比高原 2026 行程＋記帳 PWA（無建置、單檔） */
 (() => {
 'use strict';
@@ -90,12 +90,19 @@ const Store = {
   uidOf(name) { const p = this.people.find(x => x.name === name); return p ? p.uid : null; },
   async put(e) {
     e.ts = e.ts || Date.now(); e.updated = Date.now();
-    if (this.remote) { e._local = false; this.items.set(e.id, e); this.emit(); try { await this.remote.put(e); } catch (err) { console.warn(err); e._local = true; this.emit(); toast('這筆先存在手機，等一下會再同步'); } }
+    const prev = this.items.get(e.id);
+    if (this.remote) { e._local = false; this.items.set(e.id, e); this.emit(); try { await this.remote.put(e); } catch (err) { console.warn(err);
+      // 雲端規則擋下（不是付錢的人）：改回原本的樣子，不要留在手機上一直重送
+      if (err && err.code === 'permission-denied') { if (prev) this.items.set(e.id, prev); else this.items.delete(e.id); this.emit(); toast(prev ? '只有付錢的人能修改這筆' : '這筆存不進去，請重新打開 App 再試'); return; }
+      e._local = true; this.emit(); toast('這筆先存在手機，等一下會再同步'); } }
     else { e._local = true; this.items.set(e.id, e); this.emit(); }
   },
   async del(id) {
+    const prev = this.items.get(id);
     this.items.delete(id);
-    if (this.remote) { try { await this.remote.del(id); } catch { this.pendingDel.add(id); } } else if (FB_ON) this.pendingDel.add(id);
+    if (this.remote) { try { await this.remote.del(id); } catch (err) {
+      if (err && err.code === 'permission-denied') { if (prev) this.items.set(id, prev); this.emit(); toast('只有付錢的人能刪除這筆'); return; }
+      this.pendingDel.add(id); } } else if (FB_ON) this.pendingDel.add(id);
     this.emit();
   },
   async setMeta(patch) { Object.assign(this.meta, patch); this.emit(); }
@@ -140,7 +147,8 @@ async function connectFirebase() {
       else { Store.self.name = snap.data().name; ls.set('name_' + uid, Store.self.name); }
     } catch (err) { console.warn('member', err); }
     const col = F.collection(tripRef, 'expenses');
-    const clean = e => { const o = { ...e }; delete o._local; return o; };
+    // 舊版存在手機、還沒同步的帳沒有 payerUid：補上付款人的 uid（找不到就照舊，規則會用名字對）
+    const clean = e => { const o = { ...e }; delete o._local; if (!o.payerUid) { const pu = Store.uidOf(o.payer); if (pu) o.payerUid = pu; else delete o.payerUid; } return o; };
     Store.remote = {
       put: e => F.setDoc(F.doc(col, e.id), clean(e)),
       del: id => F.deleteDoc(F.doc(col, id))
@@ -162,8 +170,12 @@ async function connectFirebase() {
       Store.items = map; Store.emit();
       if (first && !snap.metadata.fromCache) {
         first = false;
-        localOnly.forEach(e => Store.remote.put(e).then(() => { const x = Store.items.get(e.id); if (x) { x._local = false; Store.emit(); } }).catch(() => {}));
-        [...Store.pendingDel].forEach(id => Store.remote.del(id).then(() => { Store.pendingDel.delete(id); Store.emit(); }).catch(() => {}));
+        // 重送時被規則擋（不是付錢的人改的、刪的）：放棄這次修改，以雲端為準
+        const denied = err => err && err.code === 'permission-denied';
+        localOnly.forEach(e => Store.remote.put(e).then(() => { const x = Store.items.get(e.id); if (x) { x._local = false; Store.emit(); } })
+          .catch(err => { if (!denied(err)) return; const x = Store.items.get(e.id); if (x && x._local) { Store.items.delete(e.id); Store.emit(); } }));
+        [...Store.pendingDel].forEach(id => Store.remote.del(id).then(() => { Store.pendingDel.delete(id); Store.emit(); })
+          .catch(err => { if (denied(err)) { Store.pendingDel.delete(id); Store.emit(); } }));
       }
     }, err => { console.warn('expenses', err); Store.status = 'error'; Store.emit(); }));
   });
@@ -268,6 +280,9 @@ function calc(expr) {
 
 /* ── 記帳 ── */
 const me = () => FB_ON ? (Store.self?.name || '') : ls.get('me', '');
+// 誰能改、能刪這筆：只有付錢的人（新資料看 payerUid；舊資料沒有，就用付款人的名字對）。其他人只能看。
+const ownerUid = e => e.payerUid || Store.uidOf(e.payer);
+const canEdit = e => !FB_ON || !Store.self || ownerUid(e) === Store.self.uid;
 function blankForm() {
   const now = jstNow();
   const date = TRIP.days.some(d => d.date === now.date) ? now.date : (now.date < TRIP.start ? '' : TRIP.end);
@@ -298,6 +313,7 @@ const needJoin = () => FB_ON && !Store.self;
 function viewLedger() {
   if (needJoin()) { $('#view').innerHTML = Store.status === 'connecting' ? '<div class="empty">連線中…</div>' : joinCard(); if (Store.status !== 'connecting') bindJoin(viewLedger); return; }
   if (!form) form = blankForm();
+  if (form.id) { const cur = Store.items.get(form.id); if (cur && !canEdit(cur)) form = blankForm(); }
   const f = form, members = Store.members();
   if (!f.partsTouched || !f.parts) f.parts = members.slice();
   f.parts = f.parts.filter(p => members.includes(p));
@@ -316,6 +332,7 @@ function viewLedger() {
      ${f.thumb ? `<img class="thumb" id="fThumb" src="${f.thumb}" alt="">` : ''}</div>
    <div class="muted" id="fConv" style="margin:-4px 0 8px 2px"></div>
    ${members.length > 1 ? `<label class="lb">誰付的</label><select class="in" id="fPayer" style="margin-bottom:8px">${members.map(m => `<option ${f.payer === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+   ${FB_ON && f.payer && f.payer !== me() ? `<div class="muted" id="fOwnHint" style="margin:-4px 0 8px">🔒 存了之後只有 ${esc(f.payer)} 能修改或刪除這筆。</div>` : ''}
    <label class="lb">算誰的${FB_ON ? '（只有勾到的人和付錢的人看得到這筆）' : ''}</label>
    <div class="chips" id="fParts">${members.map(m => `<button class="chip ${f.parts.includes(m) ? 'on' : ''}" data-v="${esc(m)}">${f.parts.includes(m) ? '✓ ' : ''}${esc(m)}</button>`).join('')}<button class="chip" data-v="__all">全部</button></div>` : ''}
    ${FB_ON && members.length < 2 ? '<div class="muted" style="margin-bottom:8px">朋友加入記帳後，這裡就能選要跟誰分。</div>' : ''}
@@ -364,6 +381,8 @@ function buildExp(base) {
   if (FB_ON && Store.self) {
     const u = new Set([Store.self.uid]); parts.concat([e.payer]).forEach(n => { const x = Store.uidOf(n); if (x) u.add(x); });
     e.uids = [...u]; e.byUid = Store.self.uid;
+    // 付錢的人的 uid：雲端規則靠它決定只有付錢的人能改、能刪
+    const pu = Store.uidOf(e.payer); if (pu) e.payerUid = pu;
   }
   return e;
 }
@@ -374,6 +393,7 @@ function bindLedger() {
     if (v === '__all') form.parts = Store.members().slice(); else form.parts = form.parts.includes(v) ? form.parts.filter(x => x !== v) : form.parts.concat(v);
     viewLedger(); };
   $('#fCur').onclick = () => { readForm(); form.currency = form.currency === 'JPY' ? 'TWD' : 'JPY'; viewLedger(); };
+  const fpy = $('#fPayer'); if (fpy) fpy.onchange = () => { readForm(); viewLedger(); };
   $('#fAmt').oninput = updConv; updConv();
   $('#fCalc').onclick = () => { readForm(); openCalc(); };
   $('#fPhoto').onchange = ev => { const file = ev.target.files[0]; if (!file) return; readForm(); shrink(file).then(u => { form.thumb = u; viewLedger(); }); };
@@ -399,8 +419,21 @@ function bindLedger() {
   $('#view').querySelectorAll('.exp').forEach(el => el.onclick = ev => {
     if (ev.target.matches('[data-lbx]')) { lightbox(ev.target.src); return; }
     const e = Store.items.get(el.dataset.id); if (!e) return;
+    if (!canEdit(e)) { showExp(e); return; }
     form = { ...e, amt: String(e.amt), parts: partsOf(e).slice(), partsTouched: true }; viewLedger(); window.scrollTo({ top: 0, behavior: 'smooth' });
   });
+}
+// 別人付的帳：只能看，不能改、不能刪
+function showExp(e) {
+  const ps = partsOf(e), who = esc(e.payer || '付錢的人');
+  const row = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
+  openSheet(`<div class="sheet-h"><b>${esc(e.name)}</b><button class="x" data-close>✕</button></div>
+   <div class="kv">${row('日期', esc(dayLabel(e.date || '')))}${e.store ? row('店名', esc(e.store)) : ''}${row('分類', esc(e.cat))}${row('付款方式', esc(e.pay))}
+   ${row('金額', (e.currency !== 'TWD' ? `¥${fmt(e.amt)}・` : '') + `NT$${fmt(twd(e))}`)}${e.currency !== 'TWD' ? row('匯率', rateOf(e)) : ''}
+   ${row('誰付的', esc(e.payer || ''))}${row('算誰的', esc(ps.join('、')))}</div>
+   ${e.thumb ? `<img class="thumb" id="xThumb" src="${e.thumb}" alt="" style="margin-top:10px">` : ''}
+   <div class="muted" id="xLock" style="margin:12px 0">🔒 這筆是 ${who} 付的，只有 ${who} 能修改或刪除。</div>
+   <div class="row"><button class="btn ghost" data-close>關閉</button></div>`, () => { const t = $('#xThumb'); if (t) t.onclick = () => lightbox(e.thumb); });
 }
 
 function shrink(file) {
